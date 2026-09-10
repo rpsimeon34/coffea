@@ -43,6 +43,10 @@ from .accumulator import Accumulatable, accumulate, set_accumulator
 from .checkpointer import CheckpointerABC
 from .processor import ProcessorABC
 
+# UW-specific imports
+import htcondor2
+import re
+
 _PICKLE_PROTOCOL = pickle.HIGHEST_PROTOCOL
 DEFAULT_METADATA_CACHE: MutableMapping = LRUCache(100000)
 
@@ -887,6 +891,10 @@ class DaskExecutor(ExecutorBase):
             )
             key_to_item.update({future.key: item for future, item in zip(work, items)})
         if (self.function_name == "get_metadata") or not self.use_dataframes:
+            # Get a list of T2 resources (the default Condor pool), since reduce can't run on CHTC
+            coll = htcondor2.Collector()
+            ads = coll.query(htcondor2.AdTypes.Startd)
+            T2_addresses = list(set(re.search('<(.+?):', ad["MyAddress"]).group(1) for ad in ads))
             while len(work) > 1:
                 work = self.client.map(
                     reducer,
@@ -897,6 +905,7 @@ class DaskExecutor(ExecutorBase):
                     pure=True,
                     priority=self.priority,
                     retries=self.retries,
+                    workers=T2_addresses # Limit reduce operation to T2 resources
                 )
                 key_to_item.update({future.key: "(output reducer)" for future in work})
             work = work[0]
